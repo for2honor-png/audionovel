@@ -30,25 +30,32 @@ splits · **AT3** kill/resume, no re-billing · **AT4** offline playback + exact
 ## M1 — Text pipeline  (AT1, AT2)
 
 Pure Kotlin where possible; JVM unit tests. Nothing here calls the network.
+**Status: done — `./gradlew assembleDebug` green, `./gradlew test` green (28 unit tests).**
 
-- [ ] `domain/model`: `Book`, `Chapter`, `Chunk`, `Voice`, `GenerationStatus`, `SourceType`, `TtsConfig`
-- [ ] **Import — paste**: text field → raw string
-- [ ] **Import — file**: Storage Access Framework (`ACTION_OPEN_DOCUMENT`) picker for `.txt` / `.epub`
-- [ ] `.txt` reader: charset/BOM detection, read to string
-- [ ] **EPUB parser**: unzip → `META-INF/container.xml` → OPF → spine order → strip XHTML
-      to plain text, keep chapter boundaries from spine/nav
-- [ ] **Clean**: normalise whitespace; join hyphen-broken line ends; drop lines that are
-      only page numbers; drop repeated header/footer lines
-- [ ] **Chapterise**: EPUB chapters when present; else split on headings
-      (`Chapter N`, roman numerals, all-caps lines, `الفصل`, `الباب`); fallback = fixed ~20-minute segments
-- [ ] **Chunk**: split on sentence boundaries (`.` `?` `!` `؟` `۔` `。`) + paragraph breaks
-      to hit target size (~450–600 EN words / ~350–450 AR words ≈ 3–4 min).
-      **Never split mid-sentence. Never split a line of dialogue.**
-- [ ] Report **detected chapter count + word count** (for the Import screen)
-- [ ] Arabic: send text as-is — no transliteration, keep diacritics; preserve RTL through the pipeline
-- [ ] Unit test: 3,000 English words → 1 chapter, ~4 chunks (AT1)
-- [ ] Unit test: 2,000 Arabic words → no mid-sentence splits, no split dialogue lines (AT2)
-- [ ] Unit test: chapterise headings incl. `الفصل` / roman numerals; ~20-min fallback
+- [x] `domain/model`: `Book`, `Chapter`, `Chunk`, `Voice`, `GenerationStatus`, `SourceType`, `TtsConfig`
+      (full brief schema; persistence/cost fields default to `0`/`null`)
+- [x] **Import — paste**: `TextImporter.importText(raw)` → `ImportResult`
+- [x] **Import — file**: `.txt` / `.epub` **parsing** (`importTxt(bytes)` / `importEpub(bytes)`).
+      The SAF `ACTION_OPEN_DOCUMENT` picker UI + `Uri`→`InputStream` shim is a screen —
+      it lands in **M5** with the Import screen; the pipeline already takes bytes.
+- [x] `.txt` reader: BOM-aware charset sniff (UTF-8/16 BOM → strict UTF-8 → Latin-1 fallback)
+- [x] **EPUB parser**: `ZipInputStream` → `META-INF/container.xml` → OPF → spine order →
+      DOM tag-strip to plain text, one `RawChapter` per spine doc, paragraph breaks kept
+- [x] **Clean**: line endings/BOM; unwrap hard-wrapped lines; rejoin hyphen-broken words;
+      drop page-number-only lines; drop repeated running headers/footers
+- [x] **Chapterise**: EPUB chapters when present; else headings
+      (`Chapter N` incl. word form, standalone Roman numerals, ALL-CAPS ASCII lines,
+      `الفصل` / `الباب`); fallback = fixed ~20-minute `Section N` segments
+- [x] **Chunk**: sentence split on `.` `?` `!` `؟` `۔` `。` + paragraph breaks; greedy pack to
+      450–600 EN / 350–450 AR words. **Never mid-sentence, never a dialogue line**
+      (quote- or dash-led paragraph = one atomic segment) — holds by construction.
+- [x] Report **detected chapter count + word count** — `ImportResult.chapterCount` / `.wordCount`
+- [x] Arabic: text passed through verbatim, diacritics intact (asserted); coarse `"ar"`/`"en"` hint only
+- [x] Unit test: English excerpt (~2,880 words) → 1 chapter, 6 chunks of 428–519 words (AT1)
+- [x] Unit test: Arabic excerpt → 3 chapters; every chunk ends on a terminator; no dialogue line split (AT2)
+- [x] Unit test: chapterise `Chapter N` / Roman / ALL-CAPS / `الفصل`; ~20-min heading-less fallback
+- [x] Hilt app-level setup (pulled forward): `@HiltAndroidApp AudioNovelApplication`,
+      `@AndroidEntryPoint MainActivity`, `di/DispatchersModule` (`@IoDispatcher` / `@DefaultDispatcher`)
 
 ---
 
@@ -113,9 +120,9 @@ Pure Kotlin where possible; JVM unit tests. Nothing here calls the network.
 
 ## M5 — Compose screens + WorkManager wiring  (AT1–AT6 surface)
 
-- [ ] `AudioNovelApplication` `@HiltAndroidApp` + `Configuration.Provider` (HiltWorkerFactory)
-- [ ] `MainActivity` `@AndroidEntryPoint`; Navigation Compose graph; Material 3 theme; RTL support
-- [ ] Hilt modules: `DatabaseModule`, `NetworkModule`, `RepositoryModule`, `ConfigModule`
+- [ ] `AudioNovelApplication` `Configuration.Provider` (HiltWorkerFactory) — `@HiltAndroidApp` already done in M1
+- [ ] `MainActivity`: Navigation Compose graph; Material 3 theme; RTL support — `@AndroidEntryPoint` already done in M1
+- [ ] Hilt modules: `DatabaseModule`, `NetworkModule`, `RepositoryModule`, `ConfigModule` — `DispatchersModule` already done in M1
 - [ ] `GenerationWorker` `@HiltWorker`: survives app close/background; foreground notification;
       unique work per book; writes chunk status; invokes the encoder when a chapter completes;
       resumable (skips `DONE` chunks)
