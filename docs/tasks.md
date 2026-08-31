@@ -1,0 +1,146 @@
+# AudioNovel — Phase 1 Task List
+
+Every task below exists to make one of the six acceptance tests in [BRIEF.md](../BRIEF.md)
+pass. Ordered by dependency: finish a milestone before leaning on it.
+
+**Definition of done for every box:** code written, `./gradlew assembleDebug` green,
+and — where the box says so — the relevant unit/instrumented test passing. Acceptance
+tests (M6) are verified on a **real phone**.
+
+Acceptance test key: **AT1** seam-free English · **AT2** Arabic + RTL + no mid-sentence
+splits · **AT3** kill/resume, no re-billing · **AT4** offline playback + exact resume ·
+**AT5** 429 retry · **AT6** lock-screen controls.
+
+---
+
+## M0 — Setup (this session)
+
+- [x] `CLAUDE.md` with stack, structure, conventions, config defaults, the build rule
+- [x] Version catalog + `app/build.gradle.kts`: Compose BOM, Navigation, Media3
+      (exoplayer/session/ui), Room + KSP, Retrofit, OkHttp + logging, kotlinx-serialization,
+      WorkManager, Hilt + hilt-work, security-crypto, test deps
+- [x] Manifest: `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `POST_NOTIFICATIONS`,
+      `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `FOREGROUND_SERVICE_DATA_SYNC`
+- [x] Package skeleton under `com.audionovel.app`
+- [x] `docs/tasks.md` (this file)
+- [ ] `./gradlew assembleDebug` green, commit, stop for review
+
+---
+
+## M1 — Text pipeline  (AT1, AT2)
+
+Pure Kotlin where possible; JVM unit tests. Nothing here calls the network.
+
+- [ ] `domain/model`: `Book`, `Chapter`, `Chunk`, `Voice`, `GenerationStatus`, `SourceType`, `TtsConfig`
+- [ ] **Import — paste**: text field → raw string
+- [ ] **Import — file**: Storage Access Framework (`ACTION_OPEN_DOCUMENT`) picker for `.txt` / `.epub`
+- [ ] `.txt` reader: charset/BOM detection, read to string
+- [ ] **EPUB parser**: unzip → `META-INF/container.xml` → OPF → spine order → strip XHTML
+      to plain text, keep chapter boundaries from spine/nav
+- [ ] **Clean**: normalise whitespace; join hyphen-broken line ends; drop lines that are
+      only page numbers; drop repeated header/footer lines
+- [ ] **Chapterise**: EPUB chapters when present; else split on headings
+      (`Chapter N`, roman numerals, all-caps lines, `الفصل`, `الباب`); fallback = fixed ~20-minute segments
+- [ ] **Chunk**: split on sentence boundaries (`.` `?` `!` `؟` `۔` `。`) + paragraph breaks
+      to hit target size (~450–600 EN words / ~350–450 AR words ≈ 3–4 min).
+      **Never split mid-sentence. Never split a line of dialogue.**
+- [ ] Report **detected chapter count + word count** (for the Import screen)
+- [ ] Arabic: send text as-is — no transliteration, keep diacritics; preserve RTL through the pipeline
+- [ ] Unit test: 3,000 English words → 1 chapter, ~4 chunks (AT1)
+- [ ] Unit test: 2,000 Arabic words → no mid-sentence splits, no split dialogue lines (AT2)
+- [ ] Unit test: chapterise headings incl. `الفصل` / roman numerals; ~20-min fallback
+
+---
+
+## M2 — Gemini TTS client  (AT5)
+
+- [ ] Fetch <https://ai.google.dev/gemini-api/docs/speech-generation>; confirm model name,
+      request schema, voice list, audio output format → write findings into `docs/architecture.md`
+- [ ] `TtsConfig` object provided via Hilt: `model` (`gemini-3.1-flash-tts-preview`),
+      `voice` (`Algenib`), `stylePrompt` default, `concurrency` (`2`) — all read from
+      config/Settings, **never hardcoded at call sites**
+- [ ] Retrofit service + `Json` config + `converter-kotlinx-serialization`
+- [ ] OkHttp client with logging interceptor that **redacts the API key**
+- [ ] Request builder: `generateContent`, `responseModalities: ["AUDIO"]`,
+      `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`, style prompt prepended,
+      **no language field** (Gemini auto-detects)
+- [ ] Response: decode `inlineData` base64 → PCM bytes (24 kHz/16-bit/mono/LE)
+- [ ] Retry: exponential backoff + jitter on **429 and 5xx**, max **5** attempts
+- [ ] Concurrency limiter, default **2**, read from config
+- [ ] Capture `inputTokens` / `outputTokens` per call
+- [ ] Cost math: `input × $1/M + output × $20/M` — estimate before, actual after
+- [ ] Voice **sample**: generate one sentence in a given voice (for the Import sample button)
+- [ ] API key read from **EncryptedSharedPreferences**; never logged, never committed
+- [ ] Unit test: forced 429 → retries with backoff → eventually succeeds (AT5)
+- [ ] Unit test: cost estimate/actual math
+
+---
+
+## M3 — Room + MediaCodec encoding  (AT1, AT3)
+
+- [ ] Room entities per brief: `books`, `chapters`, `chunks`, `progress`
+- [ ] `Status` enum `PENDING | GENERATING | DONE | FAILED` + type converters
+- [ ] DAOs (+ `Flow` queries for library/generation UI) + `AudioNovelDatabase` + schema export
+- [ ] Repositories: `LibraryRepository`, `GenerationRepository`, `PlaybackRepository`, `SettingsRepository`
+- [ ] **Persist chapters + chunks before any network call**
+- [ ] File layout: `filesDir/books/<bookId>/`; temp PCM per chunk written as bytes arrive
+- [ ] Concatenate a chapter's PCM **in chunk order**; insert **150 ms silence between chunks**
+- [ ] `PcmAacEncoder`: `MediaCodec` (`audio/mp4a-latm`, AAC-LC, 64 kbps, mono, 24 kHz) →
+      `MediaMuxer` → **one `.m4a` per chapter**
+- [ ] Delete temp PCM **only after the muxer closes successfully**
+- [ ] Compute per-chapter `durationMs`; roll up `books.totalDurationMs`
+- [ ] Resume logic: on restart, regenerate only chunks with status ≠ `DONE`; never re-bill
+- [ ] Storage-used calculation; delete-book removes rows **and** files
+- [ ] Instrumented test: known PCM in → valid `.m4a` out, joins seam-free at 150 ms silence (AT1)
+- [ ] Instrumented test: simulate kill mid-generation → only missing chunks regenerate (AT3)
+
+---
+
+## M4 — Media3 player  (AT4, AT6)
+
+- [ ] `PlayerService : MediaSessionService` with a `MediaSession` + one `ExoPlayer`
+- [ ] Playlist = chapter `.m4a` files in order; `MediaMetadata` = book title + chapter title
+- [ ] Foreground notification: play/pause + skip; `foregroundServiceType=mediaPlayback`
+- [ ] Runtime `POST_NOTIFICATIONS` request handling
+- [ ] Transport: play/pause, **±15 s**, scrub/seek, **speed 0.75–2.0×**, **sleep timer**
+- [ ] `setWakeMode` so playback survives screen-off
+- [ ] Auto-resume last position on open; **save position every 5 s and on pause/stop** → `progress`
+- [ ] Plays fully offline for any finished book (AT4)
+- [ ] Instrumented test: resume position exact after process death + reopen (AT4)
+- [ ] Instrumented/manual: lock-screen shows title + chapter + working play/pause/skip (AT6)
+
+---
+
+## M5 — Compose screens + WorkManager wiring  (AT1–AT6 surface)
+
+- [ ] `AudioNovelApplication` `@HiltAndroidApp` + `Configuration.Provider` (HiltWorkerFactory)
+- [ ] `MainActivity` `@AndroidEntryPoint`; Navigation Compose graph; Material 3 theme; RTL support
+- [ ] Hilt modules: `DatabaseModule`, `NetworkModule`, `RepositoryModule`, `ConfigModule`
+- [ ] `GenerationWorker` `@HiltWorker`: survives app close/background; foreground notification;
+      unique work per book; writes chunk status; invokes the encoder when a chapter completes;
+      resumable (skips `DONE` chunks)
+- [ ] **Library**: book list with progress bar + status badge ("Generating 12/40"); tap → Player
+- [ ] **Import**: paste box / file picker; detected chapter count + word count; voice picker
+      with **sample button**; style-prompt field; **cost estimate**; Generate → enqueue worker
+- [ ] **Generation**: per-chapter progress; retry failed chunks; cancel; resume
+- [ ] **Player**: chapter list; play/pause; ±15 s; scrub; speed; sleep timer; auto-resume
+- [ ] **Settings**: API key (masked entry, stored encrypted); model name; default voice;
+      default style prompt; concurrency; storage used; delete book
+- [ ] Arabic chunk preview renders RTL correctly (AT2)
+
+---
+
+## M6 — Acceptance tests + deliverables
+
+Run on a **real phone**. Each must pass end to end.
+
+- [ ] **AT1** — paste 3,000 English words → 1 chapter, ~4 chunks → one `.m4a` → **no audible seam**
+- [ ] **AT2** — paste 2,000 Arabic words → correct pronunciation, RTL in chunk preview, no mid-sentence splits
+- [ ] **AT3** — kill the app mid-generation → reopen → only missing chunks regenerate, nothing re-billed
+- [ ] **AT4** — airplane mode → every finished book plays fully; close/reopen → resume position exact
+- [ ] **AT5** — force a 429 on one chunk → it retries → book completes with no permanent failure
+- [ ] **AT6** — lock screen shows title, chapter, and working play/pause/skip
+- [ ] `README.md`: setup, where to put the API key, how to build the APK
+- [ ] `docs/architecture.md`: pipeline, threading model, file layout, Gemini API findings
+- [ ] Confirm the API key never appears in git history
+- [ ] `./gradlew assembleDebug` green → push debug APK build to GitHub
