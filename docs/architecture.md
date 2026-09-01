@@ -1,12 +1,15 @@
 # AudioNovel — Architecture
 
 Living document. Each milestone fills in its section. Right now: M1 (text pipeline,
-done) and M2 (Gemini TTS client, done for the client itself — no worker/UI yet).
+done), M2 (Gemini TTS client, done for the client itself), and M3 (Room persistence
++ MediaCodec/MediaMuxer chapter encoding, done — no WorkManager/player/UI yet).
 
 - Pipeline overview — below
-- Threading model — below (M2 portion filled; encoder/player portions land in M3/M4)
-- File layout on device — stub, filled in M3
-- **Gemini API findings — filled in M2, below**
+- Threading model — below (M2 + M3 portions filled; player portion lands in M4)
+- **File layout on device — filled in M3, §4**
+- **Audio encoding — filled in M3, §5**
+- **Gemini API findings — filled in M2, §2**
+- **Room schema + resume logic — filled in M3, §7**
 
 ---
 
@@ -238,7 +241,7 @@ chunk and the semaphore is the throttle.
 
 ---
 
-## 3. Threading model (M2 portion)
+## 3. Threading model (M2 + M3)
 
 - `GeminiTtsClient.synthesize` / `sampleVoice` run on `@IoDispatcher` (injected,
   swappable in tests).
@@ -247,22 +250,113 @@ chunk and the semaphore is the throttle.
 - Retry/backoff uses `delay()` (suspending, non-blocking). The delay function and RNG are
   injected, so unit tests run on virtual time with **zero** real waiting.
 - Base64 decode is CPU-trivial and stays on the IO dispatcher.
+- **M3:** every repository method wraps its DAO + file work in
+  `withContext(@IoDispatcher)`. `PcmAacEncoder.encode` runs the whole
+  MediaCodec/MediaMuxer loop on `@IoDispatcher`; PCM is streamed
+  (`SequenceInputStream`), never fully buffered. `DefaultGenerationRepository`
+  processes chunks **sequentially** in M3 — deterministic, and the client's
+  semaphore is the real throttle; the M5 worker adds fan-out.
 - Nothing blocks `Dispatchers.Main`.
 
 ---
 
 ## 4. File layout on device
 
-_Filled in M3 (Room + `filesDir/books/<bookId>/`)._
+Root: `context.filesDir/books/` — app-internal storage, **no runtime permissions**.
+One directory per book, keyed by the Room `books.id`. All paths come from
+`data/local/AudioFileLayout` (pure `java.io.File`, so repositories unit-test on the
+JVM against a temp dir):
+
+```
+filesDir/books/
+└── <bookId>/
+    ├── ch00_chunk00.pcm     raw PCM per chunk — written the moment Gemini returns it,
+    ├── ch00_chunk01.pcm     deleted only after the chapter's .m4a muxes successfully
+    ├── ch00_chunk02.pcm
+    ├── chapter_00.m4a       AAC-LC in MPEG-4 — one per chapter, kept
+    └── chapter_01.m4a
+```
+
+- `chunkPcm(bookId, chapterIndex, chunkIndex)` → `ch%02d_chunk%02d.pcm`
+- `chapterM4a(bookId, chapterIndex)` → `chapter_%02d.m4a`
+- `deleteBook(bookId)` removes the whole `<bookId>/` tree; `LibraryRepository.deleteBook`
+  calls it alongside `bookDao.deleteById` (rows cascade — see §7).
+- `totalBytes()` / `bookBytes(bookId)` walk the tree for the Settings "storage used"
+  figure.
 
 ---
 
-## 5. Audio encoding
+## 5. Audio encoding (`audio/`)
 
-_Filled in M3 (PcmAacEncoder: MediaCodec + MediaMuxer)._
+Gemini PCM (`audio/l16`, 24 kHz / 16-bit signed LE / mono, no header — §2.4) →
+one `.m4a` per chapter. Platform APIs only: **no ffmpeg, no third-party audio libs.**
+
+| File | Role |
+| --- | --- |
+| `PcmFormat` | the format constants in one place — `SAMPLE_RATE_HZ 24000`, `BYTES_PER_SECOND 48000`, `SILENCE_GAP_MS 150`, `AAC_BIT_RATE 64000`; `durationMs(bytes) = bytes*1000/48000` (exact for any whole ms) |
+| `SilenceGenerator` | `byteCount(ms)` / `silence(ms)` — 150 ms is **exactly 7 200 zero bytes** (48000·150/1000), no rounding |
+| `PcmJoiner` | `joinedStream(parts, gapMs)` — a lazy `SequenceInputStream` of `[part0, silence, part1, silence, … , partN]`; silence **between** parts only, never leading/trailing. This is where the pad is made exact and is JVM-tested (`PcmJoinerTest`) |
+| `ChapterEncoder` (interface) | `encode(pcmParts, output, gapMs = 150): EncodeResult`. Contract: throws on any codec/muxer failure, deletes its own partial `output`, **never touches `pcmParts`** |
+| `PcmAacEncoder` | the real impl. `MediaCodec` (`audio/mp4a-latm`, `AACObjectLC`, 64 kbps, 24 kHz, mono) → `MediaMuxer` (`MUXER_OUTPUT_MPEG_4`), one track; drains encoder output to the muxer, signals EOS, `stop()`. On any throw: `codec.release()` + `muxer.release()` + `output.delete()`, then rethrow. Needs a device |
+
+`EncodeResult.durationMs` is **PCM-derived** — `PcmFormat.durationMs(Σ parts + (n−1)·gap)` —
+not read back from the muxed file, so chapter/book duration roll-ups are exact and
+deterministic. The instrumented `PcmAacEncoderTest` separately checks the *container*
+duration tracks it within ±75 ms (AAC encoder priming) and that padded−unpadded audio
+differs by exactly `(n−1)·150 ms`.
+
+**Delete-after-close.** `DefaultGenerationRepository.encodeChapterIfReady` deletes the
+chunk `.pcm` files **only after** `encoder.encode` returns normally. If the muxer
+throws, every `.pcm` stays on disk and the chapter stays not-`DONE`, so the next
+`generateBook` pass re-encodes without re-billing a single chunk. Verified two ways:
+`GenerationRepositoryResumeTest` (JVM, fake encoder throws) and
+`PcmAacEncoderFailureTest` (instrumented, real muxer open failure).
 
 ---
 
 ## 6. Playback
 
-_Filled in M4 (Media3 MediaSessionService)._
+_Filled in M4 (Media3 MediaSessionService). M3 ships the data side only:
+`PlaybackRepository` (progress upsert/read + ordered `chapter_*.m4a` list)._
+
+---
+
+## 7. Room schema + resume logic (M3)
+
+`data/local/AudioNovelDatabase` — schema **v1**, exported to
+`app/schemas/com.audionovel.app.data.local.AudioNovelDatabase/1.json` (under version
+control). `@TypeConverters(Converters)` stores `GenerationStatus` as its enum name.
+Room enforces foreign keys, so deleting a `books` row cascades to its chapters,
+chunks and progress row in one statement.
+
+| Table | Entity | Notes |
+| --- | --- | --- |
+| `books` | `BookEntity` | `voice` / `style_prompt` / `model` frozen here at creation |
+| `chapters` | `ChapterEntity` | FK → `books.id` `CASCADE`, `@Index("book_id")` |
+| `chunks` | `ChunkEntity` | FK → `chapters.id` `CASCADE`, `@Index("chapter_id")` |
+| `progress` | `ProgressEntity` | PK = `book_id` (one resume point per book), FK → `books.id` `CASCADE` |
+
+**Column naming.** The brief's `index` column is a reserved word in SQLite, so it is
+stored as `chapter_index` / `chunk_index`; the domain models
+(`Chapter.index` / `Chunk.index`) map to it in `data/repository/Mappers.kt`. Other
+multi-word columns use `snake_case` (`style_prompt`, `total_duration_ms`, …).
+
+**Resume / no re-bill.** `ChunkDao.getPending(chapterId)` =
+`SELECT * FROM chunks WHERE chapter_id = :id AND status != 'DONE' ORDER BY chunk_index`.
+`DefaultGenerationRepository.generateBook` is built entirely on it:
+
+1. per chapter, only `getPending` chunks are sent to `GeminiTtsClient.synthesize` —
+   a `DONE` chunk is never re-requested, so its tokens are never billed twice;
+2. each chunk: `GENERATING` → synthesize → write PCM temp file →
+   `setResult(status = DONE, …tokens)`. A `TtsException` → `setResult(status = FAILED,
+   error = …)` and the loop continues (a failed chunk never blocks its siblings);
+3. when every chunk of the chapter is `DONE`: `encoder.encode` → on success record the
+   `.m4a` + duration and delete the temp PCM; on failure leave it all for next time
+   (§5);
+4. roll up: `books.total_duration_ms` = Σ chapter durations; `books.actual_cost_usd`
+   = Σ `CostCalculator.cost(inputTokens, outputTokens)` over all chunks; book status
+   `DONE` only when every chunk is `DONE` and every chapter has muxed.
+
+`generateBook` is safe to call again after a crash, a process kill, or a partial
+failure — it always resumes from database + disk state. No WorkManager in M3; the M5
+worker just calls it.

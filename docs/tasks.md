@@ -99,21 +99,47 @@ Pure Kotlin where possible; JVM unit tests. Nothing here calls the network.
 
 ## M3 — Room + MediaCodec encoding  (AT1, AT3)
 
-- [ ] Room entities per brief: `books`, `chapters`, `chunks`, `progress`
-- [ ] `Status` enum `PENDING | GENERATING | DONE | FAILED` + type converters
-- [ ] DAOs (+ `Flow` queries for library/generation UI) + `AudioNovelDatabase` + schema export
-- [ ] Repositories: `LibraryRepository`, `GenerationRepository`, `PlaybackRepository`, `SettingsRepository`
-- [ ] **Persist chapters + chunks before any network call**
-- [ ] File layout: `filesDir/books/<bookId>/`; temp PCM per chunk written as bytes arrive
-- [ ] Concatenate a chapter's PCM **in chunk order**; insert **150 ms silence between chunks**
-- [ ] `PcmAacEncoder`: `MediaCodec` (`audio/mp4a-latm`, AAC-LC, 64 kbps, mono, 24 kHz) →
-      `MediaMuxer` → **one `.m4a` per chapter**
-- [ ] Delete temp PCM **only after the muxer closes successfully**
-- [ ] Compute per-chapter `durationMs`; roll up `books.totalDurationMs`
-- [ ] Resume logic: on restart, regenerate only chunks with status ≠ `DONE`; never re-bill
-- [ ] Storage-used calculation; delete-book removes rows **and** files
+**Status: done — `./gradlew assembleDebug` green, `./gradlew test` green (82 unit tests:
+20 new for M3 + 62 from M1/M2), `./gradlew compileDebugAndroidTestKotlin` green,
+`./gradlew lintDebug` clean. No real API call, no device, in any test that ran.
+Three instrumented tests are written but still need a device — see the last two boxes.**
+
+- [x] Room entities per brief: `books`, `chapters`, `chunks`, `progress`
+      (`data/local/entity/**`; FKs `CASCADE`, `@Index` on each FK; brief's `index`
+      stored as `chapter_index`/`chunk_index` — reserved word — mapped in `Mappers.kt`)
+- [x] `Status` enum `PENDING | GENERATING | DONE | FAILED` + type converters
+      (`Converters` stores the enum name; `ConvertersTest` round-trips all four)
+- [x] DAOs (+ `Flow` queries for library/generation UI) + `AudioNovelDatabase` + schema export
+      (`app/schemas/…/1.json` committed; DAOs are `interface`s so repos unit-test with fakes)
+- [x] Repositories: `LibraryRepository`, `GenerationRepository` (**full**);
+      `PlaybackRepository`, `SettingsRepository` (**minimal data-only** — no ExoPlayer,
+      no Settings screen; those are M4/M5). All bound via `@Binds` in `RepositoryModule`
+- [x] **Persist chapters + chunks before any network call** — `LibraryRepository.createBook`
+      writes the whole book/chapter/chunk tree; generation only ever reads it back
+- [x] File layout: `filesDir/books/<bookId>/`; temp PCM per chunk written as bytes arrive
+      (`AudioFileLayout`, pure `java.io.File`; see `architecture.md` §4)
+- [x] Concatenate a chapter's PCM **in chunk order**; insert **150 ms silence between chunks**
+      (`PcmJoiner` + `SilenceGenerator` — 150 ms = exactly 7 200 bytes; `PcmJoinerTest`,
+      `SilenceGeneratorTest` assert the byte layout on the JVM)
+- [x] `PcmAacEncoder`: `MediaCodec` (`audio/mp4a-latm`, AAC-LC, 64 kbps, mono, 24 kHz) →
+      `MediaMuxer` → **one `.m4a` per chapter** (behaviour on a device is the last two boxes)
+- [x] Delete temp PCM **only after the muxer closes successfully**
+      (`DefaultGenerationRepository.encodeChapterIfReady`; the failure path is asserted
+      by `GenerationRepositoryResumeTest` — muxer throws → every `.pcm` survives)
+- [x] Compute per-chapter `durationMs`; roll up `books.totalDurationMs`
+      (PCM-derived and exact: `Σ parts + (n−1)·7200` bytes ÷ 48)
+- [x] Resume logic: on restart, regenerate only chunks with status ≠ `DONE`; never re-bill
+      (`ChunkDao.getPending`; `GenerationRepositoryResumeTest` — `[DONE,DONE,PENDING,FAILED]`
+      → client called for exactly the 2 non-DONE chunks, prior tokens untouched)
+- [x] Storage-used calculation; delete-book removes rows **and** files
+      (`LibraryRepository.storageBytes` / `deleteBook`; `LibraryRepositoryTest`)
 - [ ] Instrumented test: known PCM in → valid `.m4a` out, joins seam-free at 150 ms silence (AT1)
+      — **written** (`audio/PcmAacEncoderTest`, `PcmAacEncoderFailureTest`); needs a device:
+      `./gradlew connectedDebugAndroidTest`
 - [ ] Instrumented test: simulate kill mid-generation → only missing chunks regenerate (AT3)
+      — repository-level version **done** on the JVM (`GenerationRepositoryResumeTest`, per the
+      "fake client, no real API" instruction); Room cascade + `getPending` have an
+      instrumented test **written** (`data/local/AudioNovelDatabaseTest`) that still needs a device
 
 ---
 
