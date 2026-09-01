@@ -26,6 +26,10 @@ import kotlin.math.abs
  * confirms playback advances. Timing is asserted **relative** (position increased,
  * still inside the clip) — never against an absolute clip length, because this
  * device's AAC framing is not exact (see M3).
+ *
+ * `handleAudioFocus = false`: a headless test can't win focus, which would suppress
+ * playback. The READY wait is long — this project's test device stalls the app
+ * process for ~2 min on a cold start.
  */
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
@@ -96,13 +100,13 @@ class PlayerResumeSeekTest {
         return holder[0] as T
     }
 
-    private fun awaitState(target: Int, timeoutMs: Long = 10_000) {
+    private fun awaitState(target: Int, timeoutMs: Long = 180_000) {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < deadline) {
             val (state, error) = onMain { player.playbackState to player.playerError }
             if (error != null) fail("player error before state $target: $error")
             if (state == target) return
-            SystemClock.sleep(50)
+            SystemClock.sleep(100)
         }
         fail("player did not reach playback state $target within $timeoutMs ms")
     }

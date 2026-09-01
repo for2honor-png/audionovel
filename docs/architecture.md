@@ -364,7 +364,10 @@ The UI is a thin `MediaController`. It never builds the playlist; it sends
 of book (`STATE_ENDED`), and — synchronously, timeout-guarded — from `onTaskRemoved`
 and `onDestroy`. Worst-case loss on a hard process kill is one 5 s interval, which
 is the brief's contract. Durability across a real process restart is a plain Room
-read of the same file (`PlaybackPersistenceTest`).
+read of the same file (`PlaybackPersistenceTest`). Every save is **best-effort**: a
+write that fails (e.g. the book was deleted while it was the loaded one — its
+`progress` row has an FK to `books`) is logged and dropped, never allowed to crash
+playback.
 
 **Custom commands.** `onConnect` augments `super.onConnect(...)`'s session commands
 with `PlaybackCommands.ALL` so a connected controller may send them. `SAVE_NOW`

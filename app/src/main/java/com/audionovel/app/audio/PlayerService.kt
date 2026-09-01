@@ -3,6 +3,7 @@ package com.audionovel.app.audio
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -32,6 +33,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The offline audiobook player. One [ExoPlayer] behind a [MediaSession], hosted by a
@@ -121,9 +123,9 @@ class PlayerService : MediaSessionService() {
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
                 PlaybackCommands.PLAY_BOOK ->
-                    scope.launch { loadBook(args.getLong(PlaybackCommands.ARG_BOOK_ID)) }
+                    launchLogged("loadBook") { loadBook(args.getLong(PlaybackCommands.ARG_BOOK_ID)) }
                 PlaybackCommands.SAVE_NOW ->
-                    scope.launch { saveNow() }
+                    launchLogged("saveNow") { saveNow() }
                 PlaybackCommands.SET_SLEEP_TIMER ->
                     setSleepTimer(args.getInt(PlaybackCommands.ARG_SLEEP_MINUTES))
             }
@@ -138,9 +140,14 @@ class PlayerService : MediaSessionService() {
         saveJob?.cancel()
         saveNow()
 
-        val book = libraryRepository.getBook(bookId) ?: return
+        val book = libraryRepository.getBook(bookId)
+        if (book == null) {
+            Log.w(TAG, "loadBook($bookId): no such book")
+            return
+        }
         val chapters = libraryRepository.getChapters(bookId)
             .filter { it.status == GenerationStatus.DONE && it.filePath != null }
+        Log.d(TAG, "loadBook($bookId): ${chapters.size} playable chapter(s)")
         if (chapters.isEmpty()) return
 
         val items = chapters.map { chapter ->
@@ -171,6 +178,7 @@ class PlayerService : MediaSessionService() {
         player.setMediaItems(items, target.mediaItemIndex, target.positionMs)
         player.playWhenReady = true
         player.prepare()
+        Log.d(TAG, "loadBook($bookId): playlist set, resume ${target.mediaItemIndex}/${target.positionMs}ms")
 
         startSaveLoop()
     }
@@ -191,11 +199,17 @@ class PlayerService : MediaSessionService() {
         val book = loaded ?: return
         val index = player.currentMediaItemIndex
         if (index !in book.chapterIds.indices) return
-        playbackRepository.saveProgress(
-            bookId = book.bookId,
-            chapterId = book.chapterIds[index],
-            positionMs = player.currentPosition.coerceAtLeast(0L),
-        )
+        // Best-effort: a failed write (e.g. the book was deleted while loaded) must
+        // never crash playback.
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        try {
+            playbackRepository.saveProgress(book.bookId, book.chapterIds[index], positionMs)
+            Log.d(TAG, "saveNow: book ${book.bookId} ch ${book.chapterIds[index]} @ ${positionMs}ms")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "saveNow: dropping progress write for book ${book.bookId}", e)
+        }
     }
 
     /** Synchronous flush for lifecycle callbacks (already on the main thread). */
@@ -205,10 +219,14 @@ class PlayerService : MediaSessionService() {
         if (index !in book.chapterIds.indices) return
         val chapterId = book.chapterIds[index]
         val positionMs = player.currentPosition.coerceAtLeast(0L)
-        runBlocking {
-            withTimeoutOrNull(SAVE_BLOCKING_TIMEOUT_MS) {
-                playbackRepository.saveProgress(book.bookId, chapterId, positionMs)
+        try {
+            runBlocking {
+                withTimeoutOrNull(SAVE_BLOCKING_TIMEOUT_MS) {
+                    playbackRepository.saveProgress(book.bookId, chapterId, positionMs)
+                }
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "saveBlocking: dropping progress write for book ${book.bookId}", e)
         }
     }
 
@@ -239,9 +257,24 @@ class PlayerService : MediaSessionService() {
         }
     }
 
+    /** `scope.launch` that logs a failure instead of silently dropping it (a bare
+     *  `SupervisorJob` scope swallows child exceptions). */
+    private fun launchLogged(what: String, block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "$what failed", e)
+            }
+        }
+    }
+
     private data class LoadedBook(val bookId: Long, val chapterIds: List<Long>)
 
     private companion object {
+        const val TAG = "PlayerService"
         const val POSITION_SAVE_INTERVAL_MS = 5_000L
         const val SAVE_BLOCKING_TIMEOUT_MS = 1_000L
     }
