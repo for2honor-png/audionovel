@@ -155,15 +155,17 @@ exclude block — `mockk-android` drags JUnit 5 onto the androidTest classpath a
 **Status: done — `./gradlew assembleDebug` green, `./gradlew test` green (91 unit
 tests: 9 new for M4 + 82 from M1–M3), `./gradlew lintDebug` clean,
 `./gradlew compileDebugAndroidTestKotlin` green. `./gradlew connectedDebugAndroidTest`
-on the Infinix X6853: **green** — M3's 9 (encoder + Room) + `PlaybackPersistenceTest`
-×2 + `PlayerResumeSeekTest` (real `ExoPlayer` seek precision + offline `.m4a`
-playback). `PlayerServiceResumeTest` (the full `MediaController` ⇄ service round-trip)
-is `@Ignore`d — non-deterministic on this device (a ~2 min cold-start process freeze
-from ProfileInstaller/GC, plus repeated USB drops mid-run); `PlayerService.loadBook`
-is confirmed working on device via logcat, and its coverage is provided by the
-siblings above + manual verification. A real production bug surfaced and was fixed:
-`PlayerService` now swallows a failed `progress` write (e.g. the book was deleted
-while loaded) instead of crashing the process.**
+on the Infinix X6853: **13 tests, 12 passed, 0 failed, 1 skipped** — M3's 9 (encoder +
+Room) + `PlaybackPersistenceTest` ×2 + `PlayerResumeSeekTest` (real `ExoPlayer` seek
+precision + offline `.m4a` playback) all green. `PlayerServiceResumeTest` (the full
+`MediaController` ⇄ service round-trip) is `@Ignore`d — non-deterministic on this
+device (a ~2 min cold-start process freeze from ProfileInstaller/GC, plus repeated
+USB drops mid-run); `PlayerService.loadBook` is confirmed working on device via
+logcat, and its coverage is provided by the siblings above + manual verification.
+A real production bug surfaced and was fixed: `PlayerService` now swallows a failed
+`progress` write (e.g. the book was deleted while loaded) instead of crashing the
+process. (This machine's adb port 5037 is currently blocked by a Windows port
+reservation — run device tests with `ANDROID_ADB_SERVER_PORT=5038`.)**
 
 - [x] `PlayerService : MediaSessionService` with a `MediaSession` + one `ExoPlayer`
       (`audio/PlayerService.kt` + `PlayerFactory`; `@AndroidEntryPoint`, injects the repos)
