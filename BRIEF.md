@@ -28,14 +28,15 @@ Gemini returns **raw PCM: 24 kHz, 16-bit, signed, little-endian, mono**. Android
 
 ## Gemini TTS integration
 - Model name lives in config; default `gemini-3.1-flash-tts-preview`. **Before writing the client, fetch https://ai.google.dev/gemini-api/docs/speech-generation and confirm the current model name, request schema, voice list, and audio output format** — the TTS line is in preview and changes.
-- Request: `generateContent` with `responseModalities: ["AUDIO"]` and `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`. Audio comes back base64 in `inlineData`.
+- API surface: the **Interactions API** (`POST /v1beta/interactions`), not the legacy `generateContent`. Send `x-goog-api-key` + `Api-Revision: 2026-05-20` headers. Body: `{ model, input, response_format:{type:"audio"}, generation_config:{ speech_config:[{ voice }] }, store:false }`. `speech_config` is an array even for one speaker; do not send `background` (keeps the call synchronous). Rationale and the deliberate skip of `generateContent` are recorded in `docs/architecture.md` §2.
+- Response is an `Interaction`: the audio is a `type:"audio"` block inside `steps[]` — base64 raw PCM in its `data` field (24 kHz / 16-bit / signed / LE / mono, no WAV header). Token counts are `usage.total_input_tokens` / `usage.total_output_tokens`.
 - A style prompt is prepended to every chunk, e.g. `Read the following as a calm audiobook narrator, natural pacing, no commentary:`. The **voice and style prompt must be identical for every chunk of a book** or narration drifts. Store both on the book row.
 - Language: do not set it explicitly, Gemini detects it. Send Arabic text as-is — no transliteration, keep diacritics.
 - Limits: ~32k token context, ~16k output tokens (~10 min audio) per call. Target **3–4 minutes of audio per chunk** (~450–600 English words, ~350–450 Arabic words).
 - Retry with exponential backoff on 429 and 5xx, max 5 attempts, jitter. Default concurrency **2** (configurable in Settings) — preview rate limits are tight.
 - Each chunk's PCM is written to disk the moment it arrives. A failed chunk must never block the others.
 - **Generation is resumable**: on app restart or worker restart, only chunks whose status is not `DONE` are regenerated. Nothing is ever re-billed unnecessarily.
-- Record `inputTokens` and `outputTokens` per chunk. Cost = input × $1/M + output × $20/M. Show the estimate before generation and the actual after.
+- Record `inputTokens` and `outputTokens` per chunk (from `usage.total_input_tokens` / `usage.total_output_tokens`). Cost = input × $1/M + output × $20/M. Show the estimate before generation and the actual after.
 
 ## Text pipeline
 1. **Import**: paste into a text field, or pick `.txt` / `.epub` via the Storage Access Framework (`ACTION_OPEN_DOCUMENT`).

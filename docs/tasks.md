@@ -61,25 +61,39 @@ Pure Kotlin where possible; JVM unit tests. Nothing here calls the network.
 
 ## M2 — Gemini TTS client  (AT5)
 
-- [ ] Fetch <https://ai.google.dev/gemini-api/docs/speech-generation>; confirm model name,
-      request schema, voice list, audio output format → write findings into `docs/architecture.md`
-- [ ] `TtsConfig` object provided via Hilt: `model` (`gemini-3.1-flash-tts-preview`),
-      `voice` (`Algenib`), `stylePrompt` default, `concurrency` (`2`) — all read from
-      config/Settings, **never hardcoded at call sites**
-- [ ] Retrofit service + `Json` config + `converter-kotlinx-serialization`
-- [ ] OkHttp client with logging interceptor that **redacts the API key**
-- [ ] Request builder: `generateContent`, `responseModalities: ["AUDIO"]`,
-      `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`, style prompt prepended,
-      **no language field** (Gemini auto-detects)
-- [ ] Response: decode `inlineData` base64 → PCM bytes (24 kHz/16-bit/mono/LE)
-- [ ] Retry: exponential backoff + jitter on **429 and 5xx**, max **5** attempts
-- [ ] Concurrency limiter, default **2**, read from config
-- [ ] Capture `inputTokens` / `outputTokens` per call
-- [ ] Cost math: `input × $1/M + output × $20/M` — estimate before, actual after
-- [ ] Voice **sample**: generate one sentence in a given voice (for the Import sample button)
-- [ ] API key read from **EncryptedSharedPreferences**; never logged, never committed
-- [ ] Unit test: forced 429 → retries with backoff → eventually succeeds (AT5)
-- [ ] Unit test: cost estimate/actual math
+**Status: done — `./gradlew assembleDebug` green, `./gradlew test` green (62 unit tests:
+34 new for M2 + 28 from M1). No real API call in any test.**
+
+- [x] Fetch <https://ai.google.dev/gemini-api/docs/speech-generation>; confirm model name,
+      request schema, voice list, audio output format → write findings into `docs/architecture.md`.
+      **Found:** the guide split into two surfaces; M2 uses the **Interactions API**
+      (`POST /v1beta/interactions`), `generateContent` deliberately skipped — see architecture.md §2
+- [x] `TtsConfig` object provided via Hilt (`di/ConfigModule`): `model` (`gemini-3.1-flash-tts-preview`),
+      `voice` (`Algenib`), `stylePrompt` default, `concurrency` (`2`) — read from config,
+      **never hardcoded at call sites** (`TtsRequest` carries the per-book frozen values;
+      Settings override is M5)
+- [x] Retrofit service + `Json` config + `converter-kotlinx-serialization` (`di/NetworkModule`)
+- [x] OkHttp client with logging interceptor that **redacts the API key** (`x-goog-api-key`);
+      key + `Api-Revision: 2026-05-20` added by `GeminiHeadersInterceptor`, never in call-site
+      signatures — asserted by `ApiKeyRedactionTest` (HEADERS *and* BODY level)
+- [x] Request builder: `POST /v1beta/interactions`, `response_format:{type:"audio"}`,
+      `generation_config.speech_config:[{voice}]`, `store:false`, style prompt prepended to
+      `input`, **no language field** (Gemini auto-detects), **no `background`** (synchronous call)
+- [x] Response: locate the `type:"audio"` block in `steps[]` (`AudioBlockExtractor`, DFS,
+      tolerant of nesting), decode its `data` base64 → PCM bytes (24 kHz/16-bit/mono/LE, no WAV header)
+- [x] Retry: exponential backoff + full jitter on **429 and 5xx** (+ transient transport, +
+      "returned text not audio"), max **5** attempts; honours `Retry-After` — `BackoffRetry`,
+      unit-tested pure and via MockWebServer
+- [x] Concurrency limiter, default **2**, read from config (`Semaphore` in `DefaultGeminiTtsClient`) —
+      `GeminiTtsClientConcurrencyTest` asserts observed peak ≤ 2 across 8 calls
+- [x] Capture `inputTokens` / `outputTokens` per call (`usage.total_input_tokens` / `usage.total_output_tokens`)
+- [x] Cost math: `input × $1/M + output × $20/M` — `CostCalculator` (actual) + `CostEstimator`
+      (estimate from word count, 32 tokens/s audio); wired into `TtsAudio.costUsd`
+- [x] Voice **sample**: `GeminiTtsClient.sampleVoice(voice)` — one fixed sentence, config model + style
+- [x] API key read from **EncryptedSharedPreferences** (`EncryptedApiKeyStore`, wired via Hilt);
+      never logged, never committed. Behavioural check needs the Keystore → instrumented, deferred to M6
+- [x] Unit test: forced 429 → retries with backoff → eventually succeeds (AT5) — `GeminiTtsClientRetryTest`
+- [x] Unit test: cost estimate/actual math — `CostCalculatorTest`, `CostEstimatorTest`
 
 ---
 

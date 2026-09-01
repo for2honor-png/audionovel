@@ -108,6 +108,10 @@ dependencies {
     testImplementation(libs.androidx.room.testing)
     testImplementation(libs.androidx.work.testing)
     testImplementation(libs.mockk)
+    // MockWebServer for the Gemini TTS client tests (retry/backoff, redaction, concurrency).
+    // Version comes from the OkHttp BOM already on the main classpath.
+    testImplementation(platform(libs.okhttp.bom))
+    testImplementation(libs.okhttp.mockwebserver)
 
     // --- Instrumented tests ---
     androidTestImplementation(libs.androidx.junit)
