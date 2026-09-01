@@ -18,7 +18,7 @@ class TextCleaner @Inject constructor() {
 
         // 1. Line endings, BOM, trailing whitespace per line.
         var lines = raw
-            .removePrefix("﻿")
+            .removePrefix("\uFEFF")
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .split('\n')
