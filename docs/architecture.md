@@ -301,9 +301,13 @@ one `.m4a` per chapter. Platform APIs only: **no ffmpeg, no third-party audio li
 
 `EncodeResult.durationMs` is **PCM-derived** — `PcmFormat.durationMs(Σ parts + (n−1)·gap)` —
 not read back from the muxed file, so chapter/book duration roll-ups are exact and
-deterministic. The instrumented `PcmAacEncoderTest` separately checks the *container*
-duration tracks it within ±75 ms (AAC encoder priming) and that padded−unpadded audio
-differs by exactly `(n−1)·150 ms`.
+deterministic. The muxed container's `KEY_DURATION` additionally carries AAC encoder
+priming + final-frame padding and, with no gapless edit list in the MP4, runs a few
+AAC frames (~120 ms on the test device) *longer* than the PCM length — inaudible,
+standard, and never used for roll-ups. `PcmAacEncoderTest` checks the container sits
+in `[expected − 1 frame, expected + 4 frames]` and proves the exact 150 ms pad via the
+*difference* between a padded and an unpadded encode (≈300 ms for two gaps — the
+identical priming cancels).
 
 **Delete-after-close.** `DefaultGenerationRepository.encodeChapterIfReady` deletes the
 chunk `.pcm` files **only after** `encoder.encode` returns normally. If the muxer

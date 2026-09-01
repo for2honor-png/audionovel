@@ -100,9 +100,12 @@ Pure Kotlin where possible; JVM unit tests. Nothing here calls the network.
 ## M3 — Room + MediaCodec encoding  (AT1, AT3)
 
 **Status: done — `./gradlew assembleDebug` green, `./gradlew test` green (82 unit tests:
-20 new for M3 + 62 from M1/M2), `./gradlew compileDebugAndroidTestKotlin` green,
-`./gradlew lintDebug` clean. No real API call, no device, in any test that ran.
-Three instrumented tests are written but still need a device — see the last two boxes.**
+20 new for M3 + 62 from M1/M2), `./gradlew lintDebug` clean, and
+`./gradlew connectedDebugAndroidTest` green (9/9 on a real Infinix X6853, Android 15:
+`PcmAacEncoderTest` ×2, `PcmAacEncoderFailureTest` ×2, `AudioNovelDatabaseTest` ×4).
+No real API call in any test. `build.gradle.kts` gained a `packaging { resources }`
+exclude block — `mockk-android` drags JUnit 5 onto the androidTest classpath and its
+`META-INF` licence files collide.**
 
 - [x] Room entities per brief: `books`, `chapters`, `chunks`, `progress`
       (`data/local/entity/**`; FKs `CASCADE`, `@Index` on each FK; brief's `index`
@@ -133,13 +136,17 @@ Three instrumented tests are written but still need a device — see the last tw
       → client called for exactly the 2 non-DONE chunks, prior tokens untouched)
 - [x] Storage-used calculation; delete-book removes rows **and** files
       (`LibraryRepository.storageBytes` / `deleteBook`; `LibraryRepositoryTest`)
-- [ ] Instrumented test: known PCM in → valid `.m4a` out, joins seam-free at 150 ms silence (AT1)
-      — **written** (`audio/PcmAacEncoderTest`, `PcmAacEncoderFailureTest`); needs a device:
-      `./gradlew connectedDebugAndroidTest`
-- [ ] Instrumented test: simulate kill mid-generation → only missing chunks regenerate (AT3)
-      — repository-level version **done** on the JVM (`GenerationRepositoryResumeTest`, per the
-      "fake client, no real API" instruction); Room cascade + `getPending` have an
-      instrumented test **written** (`data/local/AudioNovelDatabaseTest`) that still needs a device
+- [x] Instrumented test: known PCM in → valid `.m4a` out, joins seam-free at 150 ms silence (AT1)
+      — `audio/PcmAacEncoderTest` (2) + `audio/PcmAacEncoderFailureTest` (2), green on device.
+      `EncodeResult.durationMs` is PCM-exact; the muxed container's `KEY_DURATION` runs
+      ~120 ms long from AAC priming/padding (no gapless edit list), so the container check
+      allows up to 4 AAC frames over, and the exact 150 ms pad is proven by the
+      padded-minus-flush container difference (≈300 ms, priming cancels)
+- [x] Instrumented test: simulate kill mid-generation → only missing chunks regenerate (AT3)
+      — repository-level version on the JVM (`GenerationRepositoryResumeTest`, per the
+      "fake client, no real API" instruction) **plus** `data/local/AudioNovelDatabaseTest` (4)
+      on device: `getPending` ordering, enum converter, `books` delete cascading to
+      chapters/chunks/progress, `setResult`/`setFileAndDuration` writes
 
 ---
 

@@ -38,6 +38,23 @@ android {
     }
     // Kotlin compiler options use the built-in-Kotlin DSL (kotlin.compilerOptions).
     // jvmTarget follows android.compileOptions.targetCompatibility automatically.
+
+    packaging {
+        resources {
+            // mockk-android drags in JUnit 5 (junit-jupiter / junit-platform); each jar
+            // ships its own META-INF licence files, which collide when the androidTest
+            // APK's Java resources are merged. We only ever use JUnit 4 on device.
+            excludes += setOf(
+                "/META-INF/LICENSE.md",
+                "/META-INF/LICENSE-notice.md",
+                "/META-INF/LICENSE",
+                "/META-INF/NOTICE.md",
+                "/META-INF/NOTICE",
+                "/META-INF/AL2.0",
+                "/META-INF/LGPL2.1",
+            )
+        }
+    }
 }
 
 // Room schema export — keeps generated schemas under version control so
