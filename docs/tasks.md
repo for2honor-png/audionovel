@@ -154,9 +154,13 @@ exclude block — `mockk-android` drags JUnit 5 onto the androidTest classpath a
 
 **Status: code done — `./gradlew assembleDebug` green, `./gradlew test` green (91 unit
 tests: 9 new for M4 + 82 from M1–M3), `./gradlew lintDebug` clean,
-`./gradlew compileDebugAndroidTestKotlin` green. The 3 instrumented tests are written
-and compile but **not yet run** — no device was attached this session; run
-`./gradlew connectedDebugAndroidTest` when the Infinix is back (M3's 9 + M4's 3).**
+`./gradlew compileDebugAndroidTestKotlin` green. `./gradlew connectedDebugAndroidTest`:
+**11/13 confirmed green on the Infinix X6853** (M3's 9 + `PlaybackPersistenceTest` ×2);
+`PlayerResumeSeekTest` and `PlayerServiceResumeTest` had three harness bugs fixed
+across successive runs (EntryPoint must live in `main` not `androidTest`; test `.m4a`
+under `filesDir`; `PlayerFactory(handleAudioFocus = false)` for the headless player
+test) but a clean full pass is still pending — the device keeps dropping off USB
+mid-run. Re-run `./gradlew connectedDebugAndroidTest` once it holds a stable connection.**
 
 - [x] `PlayerService : MediaSessionService` with a `MediaSession` + one `ExoPlayer`
       (`audio/PlayerService.kt` + `PlayerFactory`; `@AndroidEntryPoint`, injects the repos)
@@ -173,11 +177,13 @@ and compile but **not yet run** — no device was attached this session; run
 - [x] Plays fully offline for any finished book — `file://` URIs under `filesDir`, no network
       path in playback; the airplane-mode acceptance run is M6/AT4
 - [ ] Instrumented test: resume position exact after process death + reopen (AT4)
-      — **written, compiles, not yet run** (no device): `audio/PlayerServiceResumeTest`
-      (Hilt; `PLAY_BOOK` → 5 s save fires → seek + `SAVE_NOW` → fresh controller resumes
-      near the saved spot), `audio/PlayerResumeSeekTest` (real `ExoPlayer` seek precision +
-      offline `.m4a` playback), `data/local/PlaybackPersistenceTest` (progress row survives
-      a DB close/reopen). Relative timing assertions per M3's AAC note
+      — `data/local/PlaybackPersistenceTest` (progress row survives a DB close/reopen)
+      **green on device**. `audio/PlayerResumeSeekTest` (real `ExoPlayer` seek precision +
+      offline `.m4a`) and `audio/PlayerServiceResumeTest` (real service via `MediaController`:
+      `PLAY_BOOK` → 5 s save fires → seek + `SAVE_NOW` → fresh controller resumes near the
+      saved spot) reach the app's real Hilt graph via `debug/PlayerTestEntryPoint` — written,
+      compile, harness bugs fixed; a clean run is blocked on the device staying connected.
+      Relative timing assertions per M3's AAC note
 - [ ] Instrumented/manual: lock-screen shows title + chapter + working play/pause/skip (AT6)
       — `PlayerServiceResumeTest` asserts `mediaMetadata.title`/`.artist` + `isCommandAvailable`
       (`PLAY_PAUSE` / `SEEK_TO_NEXT_MEDIA_ITEM` / `SEEK_FORWARD`), which is what Media3 builds
@@ -185,8 +191,9 @@ and compile but **not yet run** — no device was attached this session; run
 
 **M4 scaffolding (temporary — deleted in M5):** `ui/debug/DebugPlayerScreen` +
 `DebugPlayerViewModel` (single screen, hosted directly by `MainActivity`, no NavHost);
-`debug/SampleBookFactory` (offline tone book — also used by the instrumented test);
-`androidTest/HiltTestRunner` + `testInstrumentationRunner` switched to it. JVM tests:
+`debug/SampleBookFactory` (offline tone book — also used by `PlayerServiceResumeTest`);
+`debug/PlayerTestEntryPoint` (exposes the real Hilt singletons to that test — no
+`HiltTestApplication`, `testInstrumentationRunner` stays the default). JVM tests:
 `audio/ResumeResolverTest` (6), `audio/PlaybackSpeedsTest` (3).
 
 ---

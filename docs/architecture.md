@@ -393,8 +393,11 @@ independent "add content" paths:
   → M3 `GenerationRepository.generateBook`. The **only** network call in M4; kept in
   its own labelled section.
 
-`SampleBookFactory` is also injected by `PlayerServiceResumeTest`, so the
-end-to-end player test is likewise offline.
+`PlayerServiceResumeTest` reuses `SampleBookFactory` (reaching the real app's Hilt
+`SingletonComponent` — the one `PlayerService` injects from — via
+`debug/PlayerTestEntryPoint` and `EntryPointAccessors.fromApplication`, so no
+`HiltTestApplication` or custom runner), so the end-to-end player test is likewise
+offline.
 
 ---
 

@@ -15,13 +15,17 @@ import androidx.media3.exoplayer.ExoPlayer
  * - Speech audio attributes + audio-focus handling; pause when headphones unplug.
  * - `WAKE_MODE_LOCAL` — keep the CPU alive with the screen off. Local, not network:
  *   playback is always from local `.m4a` files, nothing streams.
+ *
+ * [handleAudioFocus] is a param only so `PlayerResumeSeekTest` can disable it —
+ * a headless instrumented test can't reliably win audio focus, which would
+ * otherwise suppress playback. Production always uses the default.
  */
 object PlayerFactory {
 
     const val SEEK_INCREMENT_MS: Long = 15_000
 
     @UnstableApi
-    fun build(context: Context): ExoPlayer =
+    fun build(context: Context, handleAudioFocus: Boolean = true): ExoPlayer =
         ExoPlayer.Builder(context)
             .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
             .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
@@ -32,7 +36,7 @@ object PlayerFactory {
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                     .build(),
-                /* handleAudioFocus = */ true,
+                handleAudioFocus,
             )
             .build()
 }

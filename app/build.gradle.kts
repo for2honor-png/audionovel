@@ -19,9 +19,7 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        // Custom runner so Hilt can inject into instrumented tests (HiltTestApplication).
-        // Non-Hilt instrumented tests are unaffected — only the test Application changes.
-        testInstrumentationRunner = "com.audionovel.app.HiltTestRunner"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {

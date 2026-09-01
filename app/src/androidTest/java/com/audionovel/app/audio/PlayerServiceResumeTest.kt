@@ -14,51 +14,43 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.audionovel.app.data.repository.LibraryRepository
 import com.audionovel.app.data.repository.PlaybackProgress
 import com.audionovel.app.data.repository.PlaybackRepository
+import com.audionovel.app.debug.PlayerTestEntryPoint
 import com.audionovel.app.debug.SampleBookFactory
 import com.google.common.util.concurrent.ListenableFuture
-import dagger.hilt.android.testing.HiltAndroidRule
-import dagger.hilt.android.testing.HiltAndroidTest
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.TimeUnit
-import javax.inject.Inject
 import kotlin.math.abs
 
 /**
- * INSTRUMENTED + Hilt — needs a device. End-to-end for AT4 (resume exact after a
- * "reopen") and the AT6 surface (metadata + the commands the lock-screen
- * notification is built from). Drives the real [PlayerService] through a
- * `MediaController`. Fully offline — the book is the [SampleBookFactory] tone book.
+ * INSTRUMENTED — needs a device. End-to-end for AT4 (resume exact after a "reopen")
+ * and the AT6 surface (metadata + the commands the lock-screen notification is built
+ * from). Drives the real [PlayerService] through a `MediaController`.
+ *
+ * Reaches the real app's Hilt graph — the same `SingletonComponent` [PlayerService]
+ * injects from — via [PlayerTestEntryPoint], so no `HiltTestApplication` / custom
+ * runner is needed. Fully offline: the book is the [SampleBookFactory] tone book.
  *
  * All timing is asserted **relative** (position advanced / resumed near the saved
- * spot), never against an absolute clip length.
+ * spot), never against an absolute clip length (see M3's AAC note).
  */
 @UnstableApi
-@HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
 class PlayerServiceResumeTest {
 
-    @get:Rule
-    val hilt = HiltAndroidRule(this)
-
-    @Inject
-    lateinit var sampleBookFactory: SampleBookFactory
-
-    @Inject
-    lateinit var libraryRepository: LibraryRepository
-
-    @Inject
-    lateinit var playbackRepository: PlaybackRepository
-
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context get() = instrumentation.targetContext
+
+    private lateinit var sampleBookFactory: SampleBookFactory
+    private lateinit var libraryRepository: LibraryRepository
+    private lateinit var playbackRepository: PlaybackRepository
 
     private var bookId: Long = 0L
     private var chapterIds: List<Long> = emptyList()
@@ -66,7 +58,14 @@ class PlayerServiceResumeTest {
 
     @Before
     fun setUp() {
-        hilt.inject()
+        val entryPoint = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            PlayerTestEntryPoint::class.java,
+        )
+        sampleBookFactory = entryPoint.sampleBookFactory()
+        libraryRepository = entryPoint.libraryRepository()
+        playbackRepository = entryPoint.playbackRepository()
+
         runBlocking {
             bookId = sampleBookFactory.create(chapterCount = 2, chapterSeconds = 3)
             val chapters = libraryRepository.getChapters(bookId)
@@ -102,9 +101,7 @@ class PlayerServiceResumeTest {
 
             // --- AT4: the 5 s save loop writes progress on its own
             onMain(controller) { it.play() }
-            awaitTrue("periodic save fired", timeoutMs = 12_000) {
-                progress() != null
-            }
+            awaitTrue("periodic save fired", timeoutMs = 12_000) { progress() != null }
 
             // --- AT4: precise position after a seek into chapter 2 + explicit flush
             onMain(controller) {
@@ -119,7 +116,7 @@ class PlayerServiceResumeTest {
             val saved = progress()!!
             assertTrue("saved >= 1400 ms, was ${saved.positionMs}", saved.positionMs >= 1_400)
             assertTrue(
-                "saved within chapter 2 (${chapter2DurationMs} ms), was ${saved.positionMs}",
+                "saved within chapter 2 ($chapter2DurationMs ms), was ${saved.positionMs}",
                 saved.positionMs < chapter2DurationMs + 1_000,
             )
 

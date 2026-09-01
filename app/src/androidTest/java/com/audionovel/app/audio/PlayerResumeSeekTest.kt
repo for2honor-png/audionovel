@@ -15,9 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import kotlin.math.abs
@@ -33,25 +31,25 @@ import kotlin.math.abs
 @RunWith(AndroidJUnit4::class)
 class PlayerResumeSeekTest {
 
-    @get:Rule
-    val tmp = TemporaryFolder()
-
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private val dir by lazy { File(context.filesDir, "test_resume_seek").apply { mkdirs() } }
+
     private lateinit var player: ExoPlayer
 
     @Before
     fun setUp() {
         val encoder = PcmAacEncoder(Dispatchers.IO)
-        val pcmDir = tmp.newFolder("pcm")
-        val chapterA = File(tmp.newFolder("outA"), "chapter_00.m4a")
-        val chapterB = File(tmp.newFolder("outB"), "chapter_01.m4a")
+        val chapterA = File(dir, "chapter_00.m4a")
+        val chapterB = File(dir, "chapter_01.m4a")
         runBlocking {
-            encoder.encode(listOf(PcmTestTones.write(pcmDir, "a.pcm", ms = 4_000, freqHz = 220.0)), chapterA)
-            encoder.encode(listOf(PcmTestTones.write(pcmDir, "b.pcm", ms = 4_000, freqHz = 330.0)), chapterB)
+            encoder.encode(listOf(tonePcm("a.pcm", 220.0)), chapterA)
+            encoder.encode(listOf(tonePcm("b.pcm", 330.0)), chapterB)
         }
 
         instrumentation.runOnMainSync {
-            player = PlayerFactory.build(instrumentation.targetContext)
+            // No audio focus — a headless test can't win it, and that would suppress playback.
+            player = PlayerFactory.build(context, handleAudioFocus = false)
             player.setMediaItems(
                 listOf(
                     MediaItem.fromUri(Uri.fromFile(chapterA)),
@@ -67,6 +65,7 @@ class PlayerResumeSeekTest {
     @After
     fun tearDown() {
         instrumentation.runOnMainSync { player.release() }
+        dir.deleteRecursively()
     }
 
     @Test
@@ -87,6 +86,9 @@ class PlayerResumeSeekTest {
         assertEquals(1, onMain { player.currentMediaItemIndex })
     }
 
+    private fun tonePcm(name: String, freqHz: Double): File =
+        PcmTestTones.write(dir, name, ms = 4_000, freqHz = freqHz)
+
     private fun <T> onMain(block: () -> T): T {
         val holder = arrayOfNulls<Any>(1)
         instrumentation.runOnMainSync { holder[0] = block() }
@@ -97,7 +99,9 @@ class PlayerResumeSeekTest {
     private fun awaitState(target: Int, timeoutMs: Long = 10_000) {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < deadline) {
-            if (onMain { player.playbackState } == target) return
+            val (state, error) = onMain { player.playbackState to player.playerError }
+            if (error != null) fail("player error before state $target: $error")
+            if (state == target) return
             SystemClock.sleep(50)
         }
         fail("player did not reach playback state $target within $timeoutMs ms")
