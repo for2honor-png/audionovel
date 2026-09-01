@@ -1,14 +1,16 @@
 # AudioNovel — Architecture
 
-Living document. Each milestone fills in its section. Right now: M1 (text pipeline,
-done), M2 (Gemini TTS client, done for the client itself), and M3 (Room persistence
-+ MediaCodec/MediaMuxer chapter encoding, done — no WorkManager/player/UI yet).
+Living document. Each milestone fills in its section. Right now: M1 (text pipeline),
+M2 (Gemini TTS client), M3 (Room persistence + MediaCodec/MediaMuxer encoding), and
+M4 (Media3 offline player — `MediaSessionService`, resume, sleep timer; a temporary
+debug screen, no real M5 screens, no WorkManager).
 
 - Pipeline overview — below
-- Threading model — below (M2 + M3 portions filled; player portion lands in M4)
+- Threading model — below (M2 + M3 + M4)
 - **File layout on device — filled in M3, §4**
 - **Audio encoding — filled in M3, §5**
 - **Gemini API findings — filled in M2, §2**
+- **Playback — filled in M4, §6**
 - **Room schema + resume logic — filled in M3, §7**
 
 ---
@@ -241,7 +243,7 @@ chunk and the semaphore is the throttle.
 
 ---
 
-## 3. Threading model (M2 + M3)
+## 3. Threading model (M2 + M3 + M4)
 
 - `GeminiTtsClient.synthesize` / `sampleVoice` run on `@IoDispatcher` (injected,
   swappable in tests).
@@ -256,7 +258,16 @@ chunk and the semaphore is the throttle.
   (`SequenceInputStream`), never fully buffered. `DefaultGenerationRepository`
   processes chunks **sequentially** in M3 — deterministic, and the client's
   semaphore is the real throttle; the M5 worker adds fan-out.
-- Nothing blocks `Dispatchers.Main`.
+- **M4:** `PlayerService` runs a `CoroutineScope(SupervisorJob() +
+  Dispatchers.Main.immediate)`. `ExoPlayer` is created and touched **only** on
+  that main thread (Media3's requirement). Book loading (`getBook` / `getChapters`
+  / `getProgress`) and every `progress` write hop to `@IoDispatcher` inside the
+  repository, then return to main. The 5 s save loop, the sleep timer and the
+  `PLAY_BOOK` handler are all `scope.launch` on main. `onDestroy` /
+  `onTaskRemoved` do a single guarded `runBlocking { withTimeoutOrNull(1s) {
+  saveProgress(...) } }` — the only blocking call in the milestone, and only in
+  teardown. The debug `MediaController` is built and driven on the app main thread.
+- Nothing blocks `Dispatchers.Main` outside that teardown flush.
 
 ---
 
@@ -318,10 +329,72 @@ throws, every `.pcm` stays on disk and the chapter stays not-`DONE`, so the next
 
 ---
 
-## 6. Playback
+## 6. Playback (`audio/`, M4)
 
-_Filled in M4 (Media3 MediaSessionService). M3 ships the data side only:
-`PlaybackRepository` (progress upsert/read + ordered `chapter_*.m4a` list)._
+Offline audiobook player: one `ExoPlayer` behind a `MediaSession`, hosted by a
+`MediaSessionService` so playback + its notification / lock-screen controls survive
+the Activity being destroyed. Media3 / ExoPlayer only — nothing streams.
+
+### 6.1 Pieces
+
+| File | Role |
+| --- | --- |
+| `PlayerFactory` | builds the one configured `ExoPlayer` — ±15 s seek increments, speech `AudioAttributes` + audio-focus, pause-on-noisy, `WAKE_MODE_LOCAL`. Shared by the service and `PlayerResumeSeekTest` |
+| `PlaybackCommands` | the custom `SessionCommand` action strings + arg keys (`PLAY_BOOK`, `SAVE_NOW`, `SET_SLEEP_TIMER`) |
+| `ResumeResolver` | pure `resolve(chapterIds, savedChapterId?, savedPositionMs) → ResumeTarget(index, positionMs)`; falls back to `(0, 0)` when there is no saved progress or the saved chapter is gone. JVM-tested |
+| `PlaybackSpeeds` | the brief's 0.75×–2.0× range, presets, `clamp` |
+| `PlayerService` | `@AndroidEntryPoint MediaSessionService` — the box below |
+
+### 6.2 The service owns loading + saving
+
+The UI is a thin `MediaController`. It never builds the playlist; it sends
+**`PLAY_BOOK { bookId }`** and the service does the rest (it holds the injected
+`LibraryRepository` / `PlaybackRepository`):
+
+1. flush the previously-loaded book, then `getBook` + `getChapters` filtered to
+   `DONE && filePath != null` (same source/order as `PlaybackRepository.chapterFiles`);
+2. one `MediaItem` per chapter — `Uri.fromFile(...)` (a `file://` path under
+   `filesDir`, offline), `MediaMetadata(title = chapter, artist = book title)`;
+3. `getProgress(bookId)` → `ResumeResolver` → `setMediaItems(items, index, positionMs)`,
+   `playWhenReady = true`, `prepare()`;
+4. start the 5 s save loop.
+
+**Position saving (AT4).** `progress` is written: every 5 s while loaded, on pause
+(`onIsPlayingChanged(false)`), on chapter change (`onMediaItemTransition`), at end
+of book (`STATE_ENDED`), and — synchronously, timeout-guarded — from `onTaskRemoved`
+and `onDestroy`. Worst-case loss on a hard process kill is one 5 s interval, which
+is the brief's contract. Durability across a real process restart is a plain Room
+read of the same file (`PlaybackPersistenceTest`).
+
+**Custom commands.** `onConnect` augments `super.onConnect(...)`'s session commands
+with `PlaybackCommands.ALL` so a connected controller may send them. `SAVE_NOW`
+flushes immediately (used by tests and could back a "save on background"). Sleep
+timer: `SET_SLEEP_TIMER { minutes }` → `delay(minutes·60 s)` then `player.pause()` +
+save; `0` cancels.
+
+**Notification / lock screen (AT6).** Media3's `DefaultMediaNotificationProvider`
+renders it from the session — play/pause + seek-prev/next + rewind/forward come
+from the player's available commands and the ±15 s increments. Channel name:
+`R.string.playback_channel_name`. `POST_NOTIFICATIONS` is requested once from
+`MainActivity` on Android 13+. The service is declared `exported="true"`
+(required by `MediaSessionService`) with `foregroundServiceType="mediaPlayback"`.
+
+### 6.3 The M4 debug screen (temporary — deleted in M5)
+
+There is no import/generation UI until M5, so `MainActivity` hosts a single
+`ui/debug/DebugPlayerScreen` (no NavHost). It lists books, plays one, and drives
+the full transport (play/pause, ±15 s, scrub, speed presets, sleep presets). Two
+independent "add content" paths:
+
+- **`[Add tone sample]`** → `debug/SampleBookFactory`: a 3-chapter book of distinct
+  sine tones encoded to real `.m4a` via the M3 `PcmAacEncoder`, rows marked `DONE`.
+  **100 % offline** — this is the only path the resume / AT4 / instrumented tests use.
+- **`[Generate]`** (paste text + API-key field) → M1 `TextImporter` → `createBook`
+  → M3 `GenerationRepository.generateBook`. The **only** network call in M4; kept in
+  its own labelled section.
+
+`SampleBookFactory` is also injected by `PlayerServiceResumeTest`, so the
+end-to-end player test is likewise offline.
 
 ---
 

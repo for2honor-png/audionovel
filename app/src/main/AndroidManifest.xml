@@ -41,6 +41,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Media3 offline audiobook player. exported=true is required by
+             MediaSessionService so system media controls / Android Auto / the lock
+             screen can bind; connections are authorised in MediaSession.Callback.onConnect. -->
+        <service
+            android:name=".audio.PlayerService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

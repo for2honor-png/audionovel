@@ -152,16 +152,42 @@ exclude block — `mockk-android` drags JUnit 5 onto the androidTest classpath a
 
 ## M4 — Media3 player  (AT4, AT6)
 
-- [ ] `PlayerService : MediaSessionService` with a `MediaSession` + one `ExoPlayer`
-- [ ] Playlist = chapter `.m4a` files in order; `MediaMetadata` = book title + chapter title
-- [ ] Foreground notification: play/pause + skip; `foregroundServiceType=mediaPlayback`
-- [ ] Runtime `POST_NOTIFICATIONS` request handling
-- [ ] Transport: play/pause, **±15 s**, scrub/seek, **speed 0.75–2.0×**, **sleep timer**
-- [ ] `setWakeMode` so playback survives screen-off
-- [ ] Auto-resume last position on open; **save position every 5 s and on pause/stop** → `progress`
-- [ ] Plays fully offline for any finished book (AT4)
+**Status: code done — `./gradlew assembleDebug` green, `./gradlew test` green (91 unit
+tests: 9 new for M4 + 82 from M1–M3), `./gradlew lintDebug` clean,
+`./gradlew compileDebugAndroidTestKotlin` green. The 3 instrumented tests are written
+and compile but **not yet run** — no device was attached this session; run
+`./gradlew connectedDebugAndroidTest` when the Infinix is back (M3's 9 + M4's 3).**
+
+- [x] `PlayerService : MediaSessionService` with a `MediaSession` + one `ExoPlayer`
+      (`audio/PlayerService.kt` + `PlayerFactory`; `@AndroidEntryPoint`, injects the repos)
+- [x] Playlist = chapter `.m4a` files in order; `MediaMetadata` = book title (artist) + chapter title
+      (built in the service from `getChapters` filtered to `DONE && filePath != null`)
+- [x] Foreground notification: play/pause + skip; `foregroundServiceType=mediaPlayback`
+      (Media3 `DefaultMediaNotificationProvider`; `<service exported=true>` in the manifest)
+- [x] Runtime `POST_NOTIFICATIONS` request handling (`ui/debug/RequestNotificationPermission`, API 33+)
+- [x] Transport: play/pause, **±15 s** (`setSeek*IncrementMs`), scrub/seek,
+      **speed 0.75–2.0×** (`PlaybackSpeeds.clamp`), **sleep timer** (`SET_SLEEP_TIMER` command)
+- [x] `setWakeMode(WAKE_MODE_LOCAL)` so playback survives screen-off (local — nothing streams)
+- [x] Auto-resume last position on open (`ResumeResolver` + `getProgress`); **save every 5 s**
+      (service loop) **and on pause / chapter change / end / onDestroy / onTaskRemoved** → `progress`
+- [x] Plays fully offline for any finished book — `file://` URIs under `filesDir`, no network
+      path in playback; the airplane-mode acceptance run is M6/AT4
 - [ ] Instrumented test: resume position exact after process death + reopen (AT4)
+      — **written, compiles, not yet run** (no device): `audio/PlayerServiceResumeTest`
+      (Hilt; `PLAY_BOOK` → 5 s save fires → seek + `SAVE_NOW` → fresh controller resumes
+      near the saved spot), `audio/PlayerResumeSeekTest` (real `ExoPlayer` seek precision +
+      offline `.m4a` playback), `data/local/PlaybackPersistenceTest` (progress row survives
+      a DB close/reopen). Relative timing assertions per M3's AAC note
 - [ ] Instrumented/manual: lock-screen shows title + chapter + working play/pause/skip (AT6)
+      — `PlayerServiceResumeTest` asserts `mediaMetadata.title`/`.artist` + `isCommandAvailable`
+      (`PLAY_PAUSE` / `SEEK_TO_NEXT_MEDIA_ITEM` / `SEEK_FORWARD`), which is what Media3 builds
+      the notification from; the visual lock-screen check stays manual for M6
+
+**M4 scaffolding (temporary — deleted in M5):** `ui/debug/DebugPlayerScreen` +
+`DebugPlayerViewModel` (single screen, hosted directly by `MainActivity`, no NavHost);
+`debug/SampleBookFactory` (offline tone book — also used by the instrumented test);
+`androidTest/HiltTestRunner` + `testInstrumentationRunner` switched to it. JVM tests:
+`audio/ResumeResolverTest` (6), `audio/PlaybackSpeedsTest` (3).
 
 ---
 
