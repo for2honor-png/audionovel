@@ -20,6 +20,49 @@ class ChapteriserTest {
         assertTrue(chapters.none { it.body.trimStart().startsWith("الفصل") })
     }
 
+    /**
+     * A scraped Arabic source (device book 4): a bodiless `الفصل …` header line
+     * sits between the front matter and the first real chapter. It must not become
+     * a zero-chunk chapter — that stranded the book at `FAILED` forever.
+     */
+    private val arabicJunkHeader = """
+        رواياتعرب
+
+        الفصل 1 حقوق موقع عالم الروايات افخم واسرع واكبر موقع عربي حاليا
+
+        الفصل الأول: قرمزي
+
+        كانت المدينةُ هادئةً في ذلك الصباحِ الباكر، ولم يكن في الشوارعِ سوى بائعِ الخبزِ وقطةٍ نائمةٍ على عتبة.
+
+        مشى الرجلُ ببطءٍ نحوَ الميدانِ وهو يفكّرُ في الرسالةِ التي وصلَتهُ بالأمس، لا يدري أيفرحُ بها أم يخاف.
+    """.trimIndent()
+
+    @Test
+    fun `an arabic heading with no body before the first real chapter is dropped`() {
+        val chapters = chapteriser.chapterise(cleaner.clean(arabicJunkHeader))
+
+        assertEquals(2, chapters.size)
+        assertEquals(listOf(0, 1), chapters.map { it.index })
+        chapters.forEach { assertTrue("blank body for '${it.title}'", it.body.isNotBlank()) }
+        assertTrue("real chapter kept its heading", chapters.any { it.title.trim() == "الفصل الأول: قرمزي" })
+        assertTrue("real chapter kept its body", chapters.last().body.contains("بائع"))
+        assertTrue("junk header removed", chapters.none { it.title.contains("عالم الروايات") })
+    }
+
+    @Test
+    fun `a trailing heading with no body is dropped`() {
+        val text = """
+            Chapter 1
+
+            The one real chapter, with a couple of sentences of prose to narrate.
+
+            Chapter 2
+        """.trimIndent()
+        val chapters = chapteriser.chapterise(text)
+        assertEquals(1, chapters.size)
+        assertEquals("Chapter 1", chapters[0].title.trim())
+    }
+
     @Test
     fun `english fixture with a single Chapter heading is one chapter`() {
         val chapters = chapteriser.chapterise(cleaner.clean(Fixtures.english))

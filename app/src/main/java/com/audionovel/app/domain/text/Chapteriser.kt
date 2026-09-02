@@ -9,6 +9,11 @@ import javax.inject.Inject
  * titles, `الفصل` / `الباب`). If there are none, fall back to fixed segments of
  * roughly 20 minutes of narration each so a long unstructured book is still
  * navigable. Pure Kotlin.
+ *
+ * A heading with **no body** after it — two heading lines in a row, or a heading
+ * at the very end — produces no [RawChapter]: there is nothing to narrate, and a
+ * bodiless chapter chunks to zero and would otherwise strand a book at `FAILED`
+ * forever (seen on a scraped Arabic source).
  */
 class Chapteriser @Inject constructor() {
 
@@ -31,8 +36,15 @@ class Chapteriser @Inject constructor() {
         headingLines.forEachIndexed { i, start ->
             val end = headingLines.getOrElse(i + 1) { lines.size }
             val body = lines.subList(start + 1, end).joinToString("\n").trim()
-            chapters += RawChapter(chapters.size, lines[start].trim(), body)
+            // Drop a heading with nothing after it — indices stay contiguous because
+            // this only advances when a chapter is actually added.
+            if (body.isNotEmpty()) {
+                chapters += RawChapter(chapters.size, lines[start].trim(), body)
+            }
         }
+
+        // Every heading was bodiless (headings-only document): keep it navigable.
+        if (chapters.isEmpty()) return fallbackSegments(text)
         return chapters
     }
 

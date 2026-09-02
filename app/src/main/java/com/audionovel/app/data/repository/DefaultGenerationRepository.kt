@@ -160,7 +160,18 @@ class DefaultGenerationRepository @Inject constructor(
         if (chapter.status == GenerationStatus.DONE && chapter.filePath != null) return false
 
         val chunks = chunkDao.getForChapter(chapter.id)
-        if (chunks.isEmpty() || chunks.any { it.status != GenerationStatus.DONE }) return false
+        if (chunks.isEmpty()) {
+            // A data anomaly — a chapter that chunked to nothing (e.g. a stray
+            // heading line). There is no audio to make, so treat it as done rather
+            // than let it strand the book at not-`DONE` forever. It has no
+            // `filePath`, so the player skips it.
+            if (chapter.status != GenerationStatus.DONE) {
+                Log.w(TAG, "book $bookId ch ${chapter.index}: no chunks — marking DONE (no audio)")
+                chapterDao.updateStatus(chapter.id, GenerationStatus.DONE)
+            }
+            return false
+        }
+        if (chunks.any { it.status != GenerationStatus.DONE }) return false
 
         val parts = chunks.sortedBy { it.index }.map { File(it.pcmPath!!) }
         val output = fileLayout.chapterM4a(bookId, chapter.index)

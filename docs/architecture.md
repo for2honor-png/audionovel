@@ -450,10 +450,13 @@ multi-word columns use `snake_case` (`style_prompt`, `total_duration_ms`, …).
    error = …)` and the loop continues (a failed chunk never blocks its siblings);
 3. when every chunk of the chapter is `DONE`: `encoder.encode` → on success record the
    `.m4a` + duration and delete the temp PCM; on failure leave it all for next time
-   (§5);
+   (§5). A chapter with **zero chunks** (a chapterisation anomaly — a stray heading
+   line; `Chapteriser` now drops bodiless headings, but old data exists) has no audio
+   to make, so it is marked `DONE` fileless rather than left to strand the book at
+   `FAILED` forever. The player skips fileless-`DONE` chapters;
 4. roll up: `books.total_duration_ms` = Σ chapter durations; `books.actual_cost_usd`
    = Σ `CostCalculator.cost(inputTokens, outputTokens)` over all chunks; book status
-   `DONE` only when every chunk is `DONE` and every chapter has muxed.
+   `DONE` only when every chunk is `DONE` and every chapter is `DONE`.
 
 `generateBook` is safe to call again after a crash, a process kill, or a partial
 failure — it always resumes from database + disk state. No WorkManager in M3; the M5

@@ -146,6 +146,34 @@ class GenerationRepositoryResumeTest {
     }
 
     @Test
+    fun `a chapter with zero chunks does not strand the book`() = runBlocking {
+        // A chapterisation anomaly: an extra chapter that chunked to nothing.
+        chapterDao.seed(
+            ChapterEntity(id = 20L, bookId = bookId, index = 1, title = "الفصل (stray heading)"),
+        )
+
+        val outcome = repo.generateBook(bookId)
+
+        val chapters = chapterDao.getForBook(bookId)
+        assertEquals(2, chapters.size)
+
+        val empty = chapters.first { it.id == 20L }
+        assertEquals("empty chapter is marked done", GenerationStatus.DONE, empty.status)
+        assertNull("an empty chapter has no audio file", empty.filePath)
+        assertEquals(0L, empty.durationMs)
+
+        // The real chapter still generated + encoded.
+        val real = chapters.first { it.id == chapterId }
+        assertEquals(GenerationStatus.DONE, real.status)
+        assertNotNull(real.filePath)
+
+        // The book is not stranded at FAILED.
+        assertTrue("book completes despite the empty chapter", outcome.complete)
+        assertEquals(GenerationStatus.DONE, bookDao.getById(bookId)!!.status)
+        assertEquals(1, outcome.chaptersEncodedThisRun) // only the real one
+    }
+
+    @Test
     fun `a muxer failure keeps every PCM file so the next run resumes without new API calls`() =
         runBlocking {
             encoder.fail = true

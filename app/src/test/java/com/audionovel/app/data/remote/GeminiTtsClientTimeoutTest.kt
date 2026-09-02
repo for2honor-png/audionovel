@@ -7,12 +7,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 
 /**
  * Reproduces the on-device failure: a response the client cannot read within the
- * OkHttp read timeout surfaces as `TtsException.Transport("… timeout")`, after the
- * retry budget is spent (a timeout is an `IOException`, so it is retryable).
+ * OkHttp read timeout surfaces as [TtsException.Transport], after the retry budget
+ * is spent (a read timeout is an `IOException`, so it is retryable).
  */
 class GeminiTtsClientTimeoutTest {
 
@@ -42,7 +43,12 @@ class GeminiTtsClientTimeoutTest {
         val error = runCatching { client.synthesize(request) }.exceptionOrNull()
 
         assertTrue("expected Transport, got $error", error is TtsException.Transport)
-        assertTrue("message should mention the timeout", error!!.message!!.contains("timeout"))
+        // The cause is a read timeout (SocketTimeoutException ⊂ InterruptedIOException).
+        // The exact message varies by environment, so classify by type, not text.
+        assertTrue(
+            "cause should be a read timeout, got ${error!!.cause}",
+            error.cause is InterruptedIOException,
+        )
         assertEquals("every attempt was retried", 5, server.requestCount)
     }
 }
