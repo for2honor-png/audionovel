@@ -222,6 +222,21 @@ fail the request with a `500` error … you should implement automated retry log
   blocks sibling chunks (the M5 worker catches per-chunk and marks it `FAILED` for the
   next run).
 
+**OkHttp timeouts** (from `TtsConfig`, not literals — like `model` / `voice` /
+`concurrency`): connect 30 s, **read 300 s**, write 60 s, call 360 s. A synchronous
+`interactions.create` holds the socket open while Gemini synthesises the whole
+chapter's audio, so OkHttp's 10 s read-timeout default is far too short — on device
+that failed a real chunk with `TtsException.Transport("Network error talking to
+Gemini: timeout")` (`GeminiTtsClientTimeoutTest` reproduces it; `NetworkModuleTest`
+asserts the config→client wiring). A timeout is an `IOException`, so it burns the
+whole retry budget before surfacing.
+
+**Per-chunk logging.** `DefaultGenerationRepository` logs (tag `GenerationRepository`)
+a line at the start of each chunk (index + char count, never the text), and at the
+end with the elapsed ms and outcome (`DONE` + byte/token counts, or `FAILED` + the
+`TtsException` message). This is why the timeout above was diagnosable from a device
+logcat; the API key never appears (it lives only in a redacted request header).
+
 ### 2.8 Concurrency
 
 Preview limits are tight → default **concurrency 2** (from `TtsConfig`, Settings-override

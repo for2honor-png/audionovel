@@ -1,5 +1,6 @@
 package com.audionovel.app.data.repository
 
+import android.util.Log
 import com.audionovel.app.audio.ChapterEncoder
 import com.audionovel.app.audio.PcmFormat
 import com.audionovel.app.data.local.AudioFileLayout
@@ -21,7 +22,8 @@ import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * The M3 generation engine. Pure JVM (interfaces + `java.io.File` only), so
+ * The M3 generation engine. Interfaces + `java.io.File` only (the one Android
+ * dependency is `android.util.Log`, stubbed to no-ops in JVM tests), so
  * `GenerationRepositoryResumeTest` drives it with fake DAOs, a fake client and a
  * fake encoder — no real API calls, no device.
  *
@@ -49,6 +51,7 @@ class DefaultGenerationRepository @Inject constructor(
         val book = bookDao.getById(bookId)
             ?: error("generateBook: no book with id $bookId")
 
+        Log.d(TAG, "book $bookId: generateBook start (voice=${book.voice}, model=${book.model})")
         bookDao.updateStatus(bookId, GenerationStatus.GENERATING)
 
         var chaptersEncoded = 0
@@ -76,6 +79,12 @@ class DefaultGenerationRepository @Inject constructor(
             if (complete) GenerationStatus.DONE else GenerationStatus.FAILED,
         )
 
+        Log.d(
+            TAG,
+            "book $bookId: generateBook done — $done/${chunks.size} chunks done, " +
+                "$failed failed, $chaptersEncoded chapter(s) encoded, complete=$complete, " +
+                "cost=\$${"%.4f".format(actualCost)}",
+        )
         GenerationOutcome(
             bookId = bookId,
             totalChunks = chunks.size,
@@ -93,6 +102,12 @@ class DefaultGenerationRepository @Inject constructor(
 
         for (chunk in pending) {
             chunkDao.updateStatus(chunk.id, GenerationStatus.GENERATING)
+            Log.d(
+                TAG,
+                "book ${book.id} ch ${chapter.index} chunk ${chunk.index}: " +
+                    "synthesising (${chunk.text.length} chars)",
+            )
+            val startMs = System.currentTimeMillis()
             try {
                 val audio = client.synthesize(
                     TtsRequest(
@@ -113,6 +128,12 @@ class DefaultGenerationRepository @Inject constructor(
                     status = GenerationStatus.DONE,
                     error = null,
                 )
+                Log.d(
+                    TAG,
+                    "book ${book.id} ch ${chapter.index} chunk ${chunk.index}: DONE in " +
+                        "${System.currentTimeMillis() - startMs}ms — ${audio.pcm.size} B, " +
+                        "tokens in=${audio.inputTokens} out=${audio.outputTokens}",
+                )
             } catch (e: TtsException) {
                 // A genuinely failed chunk — record it and keep going; the next
                 // pass picks it up (getPending still returns it).
@@ -124,6 +145,11 @@ class DefaultGenerationRepository @Inject constructor(
                     outputTokens = 0,
                     status = GenerationStatus.FAILED,
                     error = e.message,
+                )
+                Log.w(
+                    TAG,
+                    "book ${book.id} ch ${chapter.index} chunk ${chunk.index}: FAILED in " +
+                        "${System.currentTimeMillis() - startMs}ms — ${e.message}",
                 )
             }
         }
@@ -154,7 +180,12 @@ class DefaultGenerationRepository @Inject constructor(
         } catch (e: Exception) {
             // Encode failed: chapter stays not-DONE and every .pcm is left on disk
             // so the next generateBook re-encodes without re-billing a single chunk.
+            Log.w(TAG, "book $bookId ch ${chapter.index}: encode failed — ${e.message}")
             false
         }
+    }
+
+    private companion object {
+        const val TAG = "GenerationRepository"
     }
 }

@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
 /**
@@ -62,13 +63,25 @@ object NetworkModule {
     fun provideHeadersInterceptor(apiKeyStore: ApiKeyStore): GeminiHeadersInterceptor =
         GeminiHeadersInterceptor(apiKeyStore)
 
+    /**
+     * Timeouts come from [TtsConfig], not literals here — a synchronous
+     * `interactions.create` holds the socket open while Gemini synthesises the
+     * audio, so the read/call timeouts are minutes, not OkHttp's 10 s default.
+     * A too-short read timeout is what made a real chunk fail with
+     * `"Network error talking to Gemini: timeout"`.
+     */
     @Provides
     @Singleton
     fun provideOkHttpClient(
         headers: GeminiHeadersInterceptor,
         logging: HttpLoggingInterceptor,
+        config: TtsConfig,
     ): OkHttpClient =
         OkHttpClient.Builder()
+            .connectTimeout(config.connectTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+            .readTimeout(config.readTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+            .writeTimeout(config.writeTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+            .callTimeout(config.callTimeoutSeconds.toLong(), TimeUnit.SECONDS)
             .addInterceptor(headers)
             .addInterceptor(logging)
             .build()

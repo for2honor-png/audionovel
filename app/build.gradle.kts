@@ -39,6 +39,14 @@ android {
     // Kotlin compiler options use the built-in-Kotlin DSL (kotlin.compilerOptions).
     // jvmTarget follows android.compileOptions.targetCompatibility automatically.
 
+    testOptions {
+        unitTests {
+            // DefaultGenerationRepository logs via android.util.Log; without this the
+            // stubbed android.jar throws "not mocked" in JVM unit tests.
+            isReturnDefaultValues = true
+        }
+    }
+
     packaging {
         resources {
             // mockk-android drags in JUnit 5 (junit-jupiter / junit-platform); each jar
